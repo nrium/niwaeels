@@ -1,0 +1,17 @@
+name: Move page
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p nft-check
+          git mv niwa-eels-nftbao-you-tietuku-an-3.html nft-check/index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Move page to nft-check/index.html"
+          git push
+
