@@ -114,7 +114,7 @@
   @keyframes reveal{from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none}}
   @media (prefers-reduced-motion:reduce){
     .reveal{animation:none}
-    button,input{transition:none}
+    button,input,.save-button{transition:none}
   }
   .status{
     display:flex; align-items:center; gap:10px;
@@ -146,11 +146,22 @@
   .row dd .big{font-size:22px; font-weight:900}
   dl{margin:0}
 
-  .share{margin-top:14px}
-  .share button{margin-top:0}
-  .share button:disabled{cursor:default; opacity:.65}
-  .share-note{margin:10px 2px 0; color:var(--sub); font-size:13px}
-  .share-note a{color:var(--ink); font-weight:700}
+  .save{margin-top:14px}
+  .save-button{
+    display:flex; align-items:center; justify-content:center;
+    width:100%; min-height:58px;
+    border-radius:16px; cursor:pointer;
+    background:var(--ink); color:#fff; text-decoration:none;
+    font:700 17px/1 "Noto Sans JP",sans-serif;
+    -webkit-tap-highlight-color:transparent;
+    transition:transform 150ms ease-out, background-color 150ms ease-out;
+  }
+  @media (hover:hover){ .save-button:hover{background:#2c2c34} }
+  .save-button:not([aria-disabled="true"]):active{transform:scale(.96)}
+  .save-button:focus-visible{outline:3px solid var(--green-bright); outline-offset:2px}
+  .save-button[aria-disabled="true"]{cursor:default; opacity:.65}
+  .save-note{margin:10px 2px 0; color:var(--sub); font-size:13px}
+  .save-note:empty{display:none}
 
   .empty{
     background:var(--card); border:1px solid transparent; border-radius:20px;
@@ -233,9 +244,10 @@
     result.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'nearest'});
   }
 
-  // 共有画像はブラウザの中だけで作る。アドレスは画像にも共有文にも入れない。
-  var SHARE_TEXT = '私は #NIWA EELS のAbstractフリミンを持っていまちん';
+  // 保存する画像はブラウザの中だけで作る。アドレスは画像に入れない。
   var artwork = document.querySelector('.art img');
+  var saveObjectUrl = null;
+  var saveGeneration = 0;
 
   function roundedRect(ctx, x, y, w, h, r){
     ctx.beginPath();
@@ -263,7 +275,7 @@
 
   // 大きな正方形のNFT画像、作品名、白い情報カードだけの縦長PNG。
   // スマホのバーや戻る矢印、ページ番号のような画面部品は入れない。
-  async function makeSharePng(count){
+  async function makeSavePng(count){
     if (document.fonts && document.fonts.load) {
       try {
         await Promise.all([
@@ -372,61 +384,55 @@
     });
   }
 
-  function setupShare(count){
-    var button = document.getElementById('share-x');
-    var note = document.getElementById('share-note');
-    if (!button || !note) return;
+  function clearSaveImage(){
+    saveGeneration++;
+    if (saveObjectUrl) {
+      URL.revokeObjectURL(saveObjectUrl);
+      saveObjectUrl = null;
+    }
+  }
 
-    // iOSでは、タップの後で画像生成などの待ちが入るとユーザー操作として
-    // 認められなくなり、共有画面を開けないことがある。そのため、保有結果を
-    // 出した時点でPNG Fileを作り、ファイル共有できるかの判定まで済ませる。
-    var shareFile = null;
-    var canShareFile = false;
-    var readyNote = note.textContent;
+  function setupSave(count){
+    var link = document.getElementById('save-image');
+    var note = document.getElementById('save-note');
+    if (!link || !note) return;
 
-    function prepareShare(){
-      button.disabled = true;
-      makeSharePng(count).then(function(blob){
-        shareFile = new File([blob], 'niwa-eels-abstract-testnet.png', {type: 'image/png'});
-        try {
-          canShareFile = !!(navigator.share && navigator.canShare &&
-                            navigator.canShare({files: [shareFile]}));
-        } catch (e) { canShareFile = false; }
-        note.textContent = canShareFile
-          ? readyNote
-          : 'このブラウザでは画像つき共有ができないよ。';
-        button.disabled = false;
+    // 保有結果を出した時点でPNGを作り、通常のdownloadリンクへ
+    // Blob URLを入れておく。タップしたときは、そのまま保存へ進む。
+    var generation = ++saveGeneration;
+    var ready = false;
+    var failed = false;
+    var preparing = false;
+
+    function prepareSave(){
+      if (preparing || ready) return;
+      preparing = true;
+      failed = false;
+      link.setAttribute('aria-disabled', 'true');
+      note.textContent = '';
+      makeSavePng(count).then(function(blob){
+        if (generation !== saveGeneration) return;
+        if (saveObjectUrl) URL.revokeObjectURL(saveObjectUrl);
+        saveObjectUrl = URL.createObjectURL(blob);
+        link.href = saveObjectUrl;
+        link.removeAttribute('aria-disabled');
+        ready = true;
+        preparing = false;
       }).catch(function(){
-        shareFile = null;
-        canShareFile = false;
+        if (generation !== saveGeneration) return;
+        preparing = false;
+        failed = true;
+        link.removeAttribute('aria-disabled');
         note.textContent = '画像を作れなかったよ。もう一度押してみてね。';
-        button.disabled = false;
       });
     }
-    prepareShare();
 
-    // ここでは待たずに、作っておいた画像をそのまま共有画面へ渡す。
-    // Xアプリが画像を落とさないよう、渡すのは files と text だけにする。
-    button.addEventListener('click', function(){
-      if (!shareFile) { prepareShare(); return; }
-      if (!canShareFile) {
-        note.textContent = 'このブラウザでは画像つき共有ができないよ。';
-        return;
-      }
-      var shared;
-      try {
-        shared = navigator.share({files: [shareFile], text: SHARE_TEXT});
-      } catch (e) {
-        note.textContent = '共有画面を開けなかったよ。もう一度押してみてね。';
-        return;
-      }
-      if (shared && shared.catch) {
-        shared.catch(function(e){
-          if (e && e.name === 'AbortError') return; // 自分で閉じたときは何もしない
-          note.textContent = '共有画面を開けなかったよ。もう一度押してみてね。';
-        });
-      }
+    link.addEventListener('click', function(e){
+      if (ready) return;
+      e.preventDefault();
+      if (failed) prepareSave();
     });
+    prepareSave();
   }
 
   input.addEventListener('input', function(){
@@ -437,6 +443,7 @@
 
   form.addEventListener('submit', function(e){
     e.preventDefault();
+    clearSaveImage();
     var raw = input.value.trim();
 
     if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) {
@@ -473,13 +480,13 @@
             '<div class="row"><dt>発行日時</dt><dd>2025/01/13 23:51</dd></div>' +
             '<div class="row"><dt>発行された数</dt><dd>全部で554個</dd></div>' +
           '</dl></div>' +
-          '<div class="share">' +
-            '<button type="button" id="share-x">Xで共有する</button>' +
-            '<p class="share-note" id="share-note" role="status">画像つきで共有できるよ。ウォレットアドレスは入らないよ。</p>' +
+          '<div class="save">' +
+            '<a class="save-button" id="save-image" download="niwa-eels-abstract-testnet.png" aria-disabled="true">画像を保存する</a>' +
+            '<p class="save-note" id="save-note" role="status"></p>' +
           '</div>' +
         '</div>'
       );
-      setupShare(count);
+      setupSave(count);
     } else {
       showResult(
         '<div class="empty reveal">' +
