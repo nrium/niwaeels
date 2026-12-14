@@ -234,8 +234,7 @@
   }
 
   // 共有画像はブラウザの中だけで作る。アドレスは画像にも共有文にも入れない。
-  var PUBLIC_URL = 'https://nrium.github.io/niwaeels/nft-check/abstract-testnet/';
-  var SHARE_TEXT = 'NIWA EELS -Abstract Testnet- を持っているよ';
+  var SHARE_TEXT = '私は #NIWA EELS のAbstractフリミンを持っていまちん';
   var artwork = document.querySelector('.art img');
 
   function roundedRect(ctx, x, y, w, h, r){
@@ -378,63 +377,54 @@
     var note = document.getElementById('share-note');
     if (!button || !note) return;
 
-    // 押したときにすぐ共有画面を出せるよう、画像を先に作っておく。
-    var pngPromise = null;
-    function getPng(){
-      if (!pngPromise) {
-        pngPromise = makeSharePng(count).catch(function(e){ pngPromise = null; throw e; });
-      }
-      return pngPromise;
-    }
-    getPng().catch(function(){});
+    // iOSでは、タップの後で画像生成などの待ちが入るとユーザー操作として
+    // 認められなくなり、共有画面を開けないことがある。そのため、保有結果を
+    // 出した時点でPNG Fileを作り、ファイル共有できるかの判定まで済ませる。
+    var shareFile = null;
+    var canShareFile = false;
+    var readyNote = note.textContent;
 
-    button.addEventListener('click', async function(){
-      if (button.disabled) return;
+    function prepareShare(){
       button.disabled = true;
-      button.textContent = '画像を作っているよ…';
-      try {
-        var blob = await getPng();
-        var file = new File([blob], 'niwa-eels-abstract-testnet.png', {type: 'image/png'});
-
-        // 画像ファイルごと共有できる端末では、端末の共有画面を開く（Xを選べる）。
-        var canShareFile = false;
+      makeSharePng(count).then(function(blob){
+        shareFile = new File([blob], 'niwa-eels-abstract-testnet.png', {type: 'image/png'});
         try {
-          canShareFile = !!(navigator.share && navigator.canShare && navigator.canShare({files: [file]}));
+          canShareFile = !!(navigator.share && navigator.canShare &&
+                            navigator.canShare({files: [shareFile]}));
         } catch (e) { canShareFile = false; }
-        if (canShareFile) {
-          try {
-            await navigator.share({files: [file], text: SHARE_TEXT + '\n' + PUBLIC_URL});
-            return;
-          } catch (e) {
-            if (e && e.name === 'AbortError') return; // 自分で閉じたときは何もしない
-            // 共有画面が使えなかったら、下の保存＋投稿画面に回す
-          }
-        }
-
-        // Xの投稿画面には画像を自動で付けられないので、PNGを保存してから投稿画面を開く。
-        var objectUrl = URL.createObjectURL(blob);
-        var save = document.createElement('a');
-        save.href = objectUrl;
-        save.download = 'niwa-eels-abstract-testnet.png';
-        document.body.appendChild(save);
-        save.click();
-        save.remove();
-        setTimeout(function(){ URL.revokeObjectURL(objectUrl); }, 60000);
-
-        var intent = 'https://x.com/intent/tweet?text=' + encodeURIComponent(SHARE_TEXT) +
-                     '&url=' + encodeURIComponent(PUBLIC_URL);
-        var opened = window.open(intent, '_blank', 'noopener');
-        if (opened) {
-          note.textContent = '画像を保存したよ。開いたXの投稿画面で、その画像を付けてね。';
-        } else {
-          note.innerHTML = '画像を保存したよ。<a href="' + intent.replace(/&/g, '&amp;') +
-                           '" target="_blank" rel="noopener">Xの投稿画面</a>で、その画像を付けてね。';
-        }
-      } catch (e) {
-        note.textContent = '画像を作れなかったよ。もう一度押してみてね。';
-      } finally {
+        note.textContent = canShareFile
+          ? readyNote
+          : 'このブラウザでは画像つき共有ができないよ。';
         button.disabled = false;
-        button.textContent = 'Xで共有する';
+      }).catch(function(){
+        shareFile = null;
+        canShareFile = false;
+        note.textContent = '画像を作れなかったよ。もう一度押してみてね。';
+        button.disabled = false;
+      });
+    }
+    prepareShare();
+
+    // ここでは待たずに、作っておいた画像をそのまま共有画面へ渡す。
+    // Xアプリが画像を落とさないよう、渡すのは files と text だけにする。
+    button.addEventListener('click', function(){
+      if (!shareFile) { prepareShare(); return; }
+      if (!canShareFile) {
+        note.textContent = 'このブラウザでは画像つき共有ができないよ。';
+        return;
+      }
+      var shared;
+      try {
+        shared = navigator.share({files: [shareFile], text: SHARE_TEXT});
+      } catch (e) {
+        note.textContent = '共有画面を開けなかったよ。もう一度押してみてね。';
+        return;
+      }
+      if (shared && shared.catch) {
+        shared.catch(function(e){
+          if (e && e.name === 'AbortError') return; // 自分で閉じたときは何もしない
+          note.textContent = '共有画面を開けなかったよ。もう一度押してみてね。';
+        });
       }
     });
   }
